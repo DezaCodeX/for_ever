@@ -54,8 +54,18 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
     private val firestore: FirebaseFirestore? = if (firebaseAppInitialized) {
         try {
             val dbId = application.getString(R.string.firestore_database_id)
-            FirebaseFirestore.getInstance(dbId)
-        } catch (_: Exception) { null }
+            if (dbId.isNotBlank() && dbId != "(default)") {
+                try {
+                    FirebaseFirestore.getInstance(dbId)
+                } catch (_: Exception) {
+                    FirebaseFirestore.getInstance()
+                }
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+        } catch (_: Exception) {
+            try { FirebaseFirestore.getInstance() } catch (_: Exception) { null }
+        }
     } else null
 
     private val firestoreRepo: FirestoreHeartRepository? =

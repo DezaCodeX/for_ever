@@ -30,11 +30,14 @@ android {
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    val debugKeystoreFile = file("${rootDir}/debug.keystore")
+    if (debugKeystoreFile.exists()) {
+      create("debugConfig") {
+        storeFile = debugKeystoreFile
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
     }
   }
 
@@ -46,7 +49,10 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
+      val debugConfig = signingConfigs.findByName("debugConfig")
+      if (debugConfig != null) {
+        signingConfig = debugConfig
+      }
     }
   }
   compileOptions {
@@ -142,6 +148,10 @@ dependencies {
 tasks.withType<Test> {
   failFast = false
   timeout.set(Duration.ofMinutes(4))
+  systemProperty("java.io.tmpdir", "/home/mohan-25781/.gradle")
+  systemProperty("org.sqlite.tmpdir", "/home/mohan-25781/.gradle")
+  systemProperty("org.conscrypt.native.workdir", "/home/mohan-25781/.gradle")
+  systemProperty("robolectric.resources.tmpdir", "/home/mohan-25781/.gradle")
   testLogging {
     events("passed", "failed", "skipped")
   }
