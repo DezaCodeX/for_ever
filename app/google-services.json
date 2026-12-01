@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "127665479799-imjcsisr82pn1hpj7pkestu2lls5karb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.heartsync.lvwjzd",
+            "certificate_hash": "bb352f865ad653f244934babc9ac088d07c753a3"
+          }
+        },
+        {
           "client_id": "127665479799-rg3nrvv9hmhracv150rnctq29vf2j7ac.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
