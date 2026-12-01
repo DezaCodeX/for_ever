@@ -3048,15 +3048,15 @@ fun OnboardingProfileView(viewModel: HeartViewModel, user: User) {
             statusText = user.gender.ifBlank { "Holding hands forever & always ❤️" }
         }
     }
+    androidx.compose.runtime.LaunchedEffect(user.avatarUrl) {
+        avatarUrlInput = user.avatarUrl
+    }
     
     // Play-compliant Photo Picker uploading to Firebase Storage bucket
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: android.net.Uri? ->
         uri?.let {
-            if (editMode) {
-                avatarUrlInput = it.toString()
-            }
             viewModel.uploadAndSaveAvatar(it)
         }
     }

@@ -1,0 +1,20 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function ownsPath(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isSupportedMediaFolder(folder) {
+      return folder in ['avatars', 'chat_images', 'snaps', 'stories'];
+    }
+
+    match /{folder}/{uid}/{allPaths=**} {
+      allow read: if ownsPath(uid);
+      allow write: if ownsPath(uid) &&
+        isSupportedMediaFolder(folder) &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+  }
+}

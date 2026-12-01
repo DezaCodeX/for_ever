@@ -19,7 +19,10 @@ import com.dezacodex.security.SecurityUtils
 import com.dezacodex.updater.UpdateManager
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Job
@@ -372,51 +375,61 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun handleAuthenticatedFirebaseUser(fbUser: FirebaseUser) {
-        val repo = firestoreRepo ?: return
-        val ensured = repo.ensureUserDocument(fbUser)
-        val fsUser = ensured.getOrNull()
-        val email = (fsUser?.email ?: fbUser.email ?: "${fbUser.uid}@heartsync.user").lowercase()
-        val mirrorUser = User(
-            email = email,
-            username = fsUser?.username ?: fbUser.displayName ?: "HeartSync User",
-            avatarUrl = fsUser?.photoUrl ?: fbUser.photoUrl?.toString().orEmpty(),
-            phone = fsUser?.phone.orEmpty(),
-            inviteCode = fsUser?.inviteCode ?: SecurityUtils.generateInviteCode(),
-            connectedPartnerEmail = fsUser?.partnerEmail ?: fsUser?.partnerUsername,
-            streakCount = fsUser?.streakCount ?: 0,
-            snapScore = fsUser?.snapScore ?: 0,
-            totalMomentsCount = fsUser?.totalMomentsCount ?: 0,
-            isGoogleUser = true,
-            isOtpVerified = true,
-            currentTheme = fsUser?.currentTheme ?: "Vibrant Palette",
-            age = fsUser?.age ?: 0,
-            gender = fsUser?.bio ?: fsUser?.gender.orEmpty()
-        )
-        repository.upsertLocalMirrorUser(mirrorUser)
-        _currentUser.value = mirrorUser
-        saveSessionEmail(mirrorUser.email)
+    private val firebaseProfileMutex = Mutex()
 
-        // Register FCM token if messaging is configured
-        try {
-            val token = FirebaseMessaging.getInstance().token.await()
-            if (token.isNotBlank()) {
-                repo.updateFcmToken(fbUser.uid, token)
+    private suspend fun handleAuthenticatedFirebaseUser(fbUser: FirebaseUser): Boolean =
+        firebaseProfileMutex.withLock {
+            val repo = firestoreRepo
+            if (repo == null) {
+                _authError.value = "Signed in, but Firebase Firestore is not configured."
+                return@withLock false
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "FCM token registration skipped/unavailable: ${e.message}")
-        }
+            val ensured = repo.ensureUserDocument(fbUser)
+            val fsUser = ensured.getOrElse {
+                _authError.value = "Signed in, but your cloud profile could not be loaded: ${it.localizedMessage ?: "Firestore is unavailable."}"
+                return@withLock false
+            }
+            val email = (fsUser.email ?: fbUser.email ?: "${fbUser.uid}@heartsync.user").lowercase()
+            val mirrorUser = User(
+                email = email,
+                username = fsUser.username.ifBlank { fbUser.displayName ?: "HeartSync User" },
+                avatarUrl = fsUser.photoUrl ?: fbUser.photoUrl?.toString().orEmpty(),
+                phone = fsUser.phone.orEmpty(),
+                inviteCode = fsUser.inviteCode,
+                connectedPartnerEmail = fsUser.partnerEmail,
+                streakCount = fsUser.streakCount,
+                snapScore = fsUser.snapScore,
+                totalMomentsCount = fsUser.totalMomentsCount,
+                isGoogleUser = fbUser.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID },
+                isOtpVerified = true,
+                currentTheme = fsUser.currentTheme,
+                age = fsUser.age ?: 0,
+                gender = fsUser.bio ?: fsUser.gender.orEmpty()
+            )
+            repository.upsertLocalMirrorUser(mirrorUser)
+            _currentUser.value = mirrorUser
+            saveSessionEmail(mirrorUser.email)
 
-        startFirestoreUserAndCoupleSync(fbUser.uid)
-        startCoupleDataSync()
+            try {
+                val token = FirebaseMessaging.getInstance().token.await()
+                if (token.isNotBlank()) {
+                    repo.updateFcmToken(fbUser.uid, token)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "FCM token registration skipped/unavailable: ${e.message}")
+            }
 
-        if (email in ADMIN_EMAILS && fbUser.isEmailVerified) {
-            _currentScreen.value = AppScreen.ADMIN
-            loadAdminUsers()
-        } else {
-            _currentScreen.value = AppScreen.MAIN
+            startFirestoreUserAndCoupleSync(fbUser.uid)
+            startCoupleDataSync()
+
+            if (email in ADMIN_EMAILS && fbUser.isEmailVerified) {
+                _currentScreen.value = AppScreen.ADMIN
+                loadAdminUsers()
+            } else {
+                _currentScreen.value = AppScreen.MAIN
+            }
+            true
         }
-    }
 
     private fun startFirestoreUserAndCoupleSync(uid: String) {
         val repo = firestoreRepo ?: return
@@ -619,27 +632,61 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
                 _authError.value = validationError
                 return@launch
             }
-            val localUser = repository.loginUser(email, pas)
-            if (localUser == null) {
-                _authError.value = "Invalid credentials or account not registered on device."
-                return@launch
-            }
-            if (!localUser.isOtpVerified) {
-                issueLocalVerificationOtp()
-                tempPhoneVerifiedEmail = localUser.email
-                _currentScreen.value = AppScreen.OTP_VERIFY
-                _authError.value = "Verification code required. Please confirm your account."
-                return@launch
-            }
+            _isAuthLoading.value = true
+            try {
+                val auth = firebaseAuth
+                if (_forceOfflineMode.value || auth == null) {
+                    val localUser = repository.loginUser(email, pas)
+                    if (localUser == null) {
+                        _authError.value = "Invalid credentials or account not registered on this device."
+                        return@launch
+                    }
+                    if (!localUser.isOtpVerified) {
+                        issueLocalVerificationOtp()
+                        tempPhoneVerifiedEmail = localUser.email
+                        _currentScreen.value = AppScreen.OTP_VERIFY
+                        _authError.value = "Verification code required. Please confirm your account."
+                        return@launch
+                    }
+                    openLocalUser(localUser)
+                    return@launch
+                }
 
-            _currentUser.value = localUser
-            saveSessionEmail(localUser.email)
-            startCoupleDataSync()
-            if (localUser.email.lowercase() in ADMIN_EMAILS) {
-                _currentScreen.value = AppScreen.ADMIN
-                loadAdminUsers()
-            } else {
-                _currentScreen.value = AppScreen.MAIN
+                try {
+                    val firebaseUser = auth.signInWithEmailAndPassword(
+                        InputValidator.normalizeEmail(email),
+                        pas
+                    ).await().user ?: throw IllegalStateException("Firebase did not return an authenticated user.")
+                    handleAuthenticatedFirebaseUser(firebaseUser)
+                } catch (signInError: Exception) {
+                    val localUser = repository.loginUser(email, pas)
+                    val code = (signInError as? FirebaseAuthException)?.errorCode
+                    if (localUser != null && code in setOf("ERROR_USER_NOT_FOUND", "ERROR_INVALID_CREDENTIAL")) {
+                        val firebaseUser = try {
+                            auth.createUserWithEmailAndPassword(localUser.email, pas).await().user
+                                ?: throw IllegalStateException("Firebase did not return a newly created user.")
+                        } catch (migrationError: Exception) {
+                            _authError.value = firebaseAuthErrorMessage(migrationError)
+                            return@launch
+                        }
+                        firebaseUser.updateProfile(
+                            UserProfileChangeRequest.Builder().setDisplayName(localUser.username).build()
+                        ).await()
+                        if (handleAuthenticatedFirebaseUser(firebaseUser)) {
+                            syncPasswordProfile(firebaseUser, localUser)
+                        }
+                    } else {
+                        _authError.value = if (localUser != null && code in setOf("ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL")) {
+                            "This email already has a Firebase account. Use its Firebase password or reset it."
+                        } else {
+                            firebaseAuthErrorMessage(signInError)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                _authError.value = firebaseAuthErrorMessage(e)
+            } finally {
+                _isAuthLoading.value = false
             }
         }
     }
@@ -654,6 +701,38 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val cleanName = InputValidator.sanitizeDisplayText(name, 60)
+            val auth = if (_forceOfflineMode.value) null else firebaseAuth
+            if (auth != null) {
+                _isAuthLoading.value = true
+                try {
+                    val firebaseUser = auth.createUserWithEmailAndPassword(
+                        InputValidator.normalizeEmail(email),
+                        pas
+                    ).await().user ?: throw IllegalStateException("Firebase did not return a newly created user.")
+                    firebaseUser.updateProfile(
+                        UserProfileChangeRequest.Builder().setDisplayName(cleanName).build()
+                    ).await()
+                    if (handleAuthenticatedFirebaseUser(firebaseUser)) {
+                        syncPasswordProfile(
+                            firebaseUser,
+                            User(
+                                email = InputValidator.normalizeEmail(email),
+                                username = cleanName,
+                                phone = phone.trim(),
+                                age = clampedAge.coerceIn(13, 120),
+                                gender = InputValidator.sanitizeDisplayText(gender, 120),
+                                isOtpVerified = true
+                            )
+                        )
+                    }
+                } catch (e: Exception) {
+                    _authError.value = firebaseAuthErrorMessage(e)
+                } finally {
+                    _isAuthLoading.value = false
+                }
+                return@launch
+            }
+
             val regResult = repository.registerUser(
                 email = email,
                 username = cleanName,
@@ -675,6 +754,58 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
             issueLocalVerificationOtp()
             _currentScreen.value = AppScreen.OTP_VERIFY
             _authError.value = "Account created. Enter your 6-digit verification code."
+        }
+    }
+
+    private fun openLocalUser(user: User) {
+        _currentUser.value = user
+        saveSessionEmail(user.email)
+        startCoupleDataSync()
+        if (user.email.lowercase() in ADMIN_EMAILS) {
+            _currentScreen.value = AppScreen.ADMIN
+            loadAdminUsers()
+        } else {
+            _currentScreen.value = AppScreen.MAIN
+        }
+    }
+
+    private suspend fun syncPasswordProfile(firebaseUser: FirebaseUser, source: User) {
+        val uid = firebaseUser.uid
+        val username = source.username.take(60)
+        val phone = source.phone.take(32)
+        val age = source.age.coerceIn(0, 150)
+        val bio = source.gender.take(120)
+        val result = firestoreRepo?.updateUserFields(
+            uid,
+            mapOf("username" to username, "phone" to phone, "age" to age, "bio" to bio)
+        )
+        if (result?.isFailure == true) {
+            _authError.value = "Signed in, but profile details could not be synced: ${result.exceptionOrNull()?.localizedMessage ?: "Firestore is unavailable."}"
+        }
+        val current = database.heartDao().getUserByEmail(source.email) ?: _currentUser.value
+        if (current != null) {
+            val updated = current.copy(
+                username = username,
+                phone = phone,
+                age = age,
+                gender = bio,
+                isGoogleUser = false,
+                isOtpVerified = true
+            )
+            repository.upsertLocalMirrorUser(updated)
+            _currentUser.value = updated
+        }
+    }
+
+    private fun firebaseAuthErrorMessage(error: Exception): String {
+        return when ((error as? FirebaseAuthException)?.errorCode) {
+            "ERROR_EMAIL_ALREADY_IN_USE" -> "An account with this email already exists. Please sign in instead."
+            "ERROR_INVALID_EMAIL" -> "Please enter a valid email address."
+            "ERROR_WEAK_PASSWORD" -> "Choose a stronger password."
+            "ERROR_USER_NOT_FOUND", "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> "Invalid email or password."
+            "ERROR_OPERATION_NOT_ALLOWED" -> "Email/password sign-in is disabled in Firebase Authentication."
+            "ERROR_NETWORK_REQUEST_FAILED" -> "Could not connect to Firebase. Check your internet connection and retry."
+            else -> error.localizedMessage ?: "Firebase authentication failed. Please try again."
         }
     }
 
@@ -934,6 +1065,7 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
             coupleSyncJobs.forEach { it.cancel() }
             firestoreRoomSyncJobs.forEach { it.cancel() }
             clearPendingOtp()
+            firebaseAuth?.signOut()
             googleAuthManager?.signOut()
             val legacy = database.heartDao().getProfileDirect() ?: LoversProfile()
             repository.updateProfile(legacy.copy(loggedInUserEmail = ""))
@@ -1367,8 +1499,12 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
 
     fun uploadAndSaveAvatar(uri: Uri) {
         val uid = firebaseAuth?.currentUser?.uid
-        if (uid == null || _forceOfflineMode.value) {
+        if (_forceOfflineMode.value) {
             updateAvatarUrl(uri.toString())
+            return
+        }
+        if (uid == null) {
+            _authError.value = "Sign in to Firebase before uploading a profile photo."
             return
         }
         viewModelScope.launch {
@@ -1378,12 +1514,10 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
                     _authError.value = "Avatar uploaded to Firebase Storage!"
                 }
                 is StorageUploadResult.RequiresConfiguration -> {
-                    updateAvatarUrl(uri.toString())
                     _authError.value = res.reason
                 }
                 is StorageUploadResult.Error -> {
-                    updateAvatarUrl(uri.toString())
-                    _authError.value = "Saved locally; cloud bucket error: ${res.message}"
+                    _authError.value = "Profile photo upload failed: ${res.message}"
                 }
             }
         }

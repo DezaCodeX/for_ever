@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -69,7 +70,10 @@ class FirebaseStorageRepository(
             )
         try {
             val ref = storage.reference.child(storagePath)
-            ref.putBytes(bytes).await()
+                val metadata = StorageMetadata.Builder()
+                    .setContentType("image/jpeg")
+                    .build()
+                ref.putBytes(bytes, metadata).await()
             val url = ref.downloadUrl.await().toString()
             StorageUploadResult.Success(downloadUrl = url, storagePath = storagePath)
         } catch (e: Exception) {

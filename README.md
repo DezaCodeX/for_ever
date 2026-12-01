@@ -41,12 +41,12 @@ TURN_PASS=your_turn_password
 ## 3. Firebase Setup (`gen-lang-client-0037676616`)
 
 1. Open [Firebase Console](https://console.firebase.google.com/) -> project **`gen-lang-client-0037676616`**.
-2. Enable **Authentication** (Email/Password + Google Sign-In), **Cloud Firestore**, **Firebase Storage**, and **Cloud Messaging**.
+2. Enable **Authentication** (Email/Password + Google Sign-In), **Cloud Firestore**, **Firebase Storage**, and **Cloud Messaging**. Email/password accounts are created in Firebase; older device-local accounts are migrated when the existing email/password is used to sign in.
 3. The attached Firebase Android configuration is installed at **`app/google-services.json`** for package `com.aistudio.heartsync.lvwjzd`. In **Project Settings -> Your Apps**, register the SHA-1 fingerprints for the debug and release signing certificates used to build the app, then enable Google as a sign-in provider under **Authentication -> Sign-in method**.
 4. Google sign-in uses Firebase Authentication. On sign-in, the app creates/loads the user's Firestore profile at `users/{uid}`.
-5. Confirm the Firestore database ID configured in `app/src/main/res/values/firebase_applet_config.xml` exists in this project, then deploy its rules:
+5. In **Storage -> Get started**, create the project's default bucket if one does not exist. Confirm the Firestore database ID configured in `app/src/main/res/values/firebase_applet_config.xml` exists in this project, then deploy the Firestore and Storage rules:
    ```bash
-   firebase deploy --only firestore:rules --project gen-lang-client-0037676616
+   firebase deploy --only firestore:rules,storage --project gen-lang-client-0037676616
    ```
 
 ## 4. LiveKit Token Service
