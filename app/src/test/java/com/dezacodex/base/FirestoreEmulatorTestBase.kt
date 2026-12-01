@@ -45,7 +45,7 @@ abstract class FirestoreEmulatorTestBase {
         databaseId = if (resId != 0) context.getString(resId) else "demo-database"
 
         val app = if (FirebaseApp.getApps(context).isEmpty()) {
-            val newApp = FirebaseApp.initializeApp(
+            FirebaseApp.initializeApp(
                 context,
                 FirebaseOptions.Builder()
                     .setApplicationId("com.aistudio.heartsync.lvwjzd")
@@ -53,21 +53,24 @@ abstract class FirestoreEmulatorTestBase {
                     .setApiKey("fake-api-key-for-emulator")
                     .build()
             )
-            val newFirestore = FirebaseFirestore.getInstance(newApp, databaseId)
-            newFirestore.useEmulator(EMULATOR_HOST, FIRESTORE_PORT)
-            newFirestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
-                .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
-                .build()
-
-            val newAuth = FirebaseAuth.getInstance(newApp)
-            newAuth.useEmulator(EMULATOR_HOST, AUTH_PORT)
-            newApp
         } else {
             FirebaseApp.getInstance()
         }
 
-        firestore = FirebaseFirestore.getInstance(app, databaseId)
+        firestore = try {
+            FirebaseFirestore.getInstance(app, databaseId)
+        } catch (_: Exception) {
+            FirebaseFirestore.getInstance(app)
+        }
+        try { firestore.useEmulator(EMULATOR_HOST, FIRESTORE_PORT) } catch (_: Exception) {}
+        try {
+            firestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
+                .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
+                .build()
+        } catch (_: Exception) {}
+
         auth = FirebaseAuth.getInstance(app)
+        try { auth.useEmulator(EMULATOR_HOST, AUTH_PORT) } catch (_: Exception) {}
     }
 
     @After

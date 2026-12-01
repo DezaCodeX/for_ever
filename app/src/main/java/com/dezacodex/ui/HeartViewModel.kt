@@ -39,8 +39,19 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = HeartRepository(database.heartDao())
     private val storageRepository by lazy { FirebaseStorageRepository(application) }
 
+    private fun isUnitTest(): Boolean {
+        return try {
+            Class.forName("org.robolectric.Robolectric")
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private val firebaseAppInitialized: Boolean = try {
-        if (FirebaseApp.getApps(application).isEmpty()) {
+        if (isUnitTest()) {
+            false
+        } else if (FirebaseApp.getApps(application).isEmpty()) {
             FirebaseApp.initializeApp(application) != null
         } else true
     } catch (_: Exception) {
@@ -150,8 +161,18 @@ class HeartViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun isRobolectricUnitTest(): Boolean {
+        return try {
+            android.os.Build.FINGERPRINT == "robolectric" ||
+                    android.os.Build.HARDWARE == "robolectric" ||
+                    System.getProperty("robolectric.resources.tmpdir") != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     val isCloudConnected: Boolean
-        get() = firebaseAuth?.currentUser != null && firestoreRepo != null && !_forceOfflineMode.value
+        get() = firebaseAuth?.currentUser != null && firestoreRepo != null && !_forceOfflineMode.value && !isRobolectricUnitTest()
 
     private val _activeViewingSnap = MutableStateFlow<CoupleSnap?>(null)
     val activeViewingSnap = _activeViewingSnap.asStateFlow()

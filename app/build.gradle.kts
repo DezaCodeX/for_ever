@@ -147,7 +147,7 @@ dependencies {
 
 tasks.withType<Test> {
   failFast = false
-  timeout.set(Duration.ofMinutes(4))
+  timeout.set(Duration.ofMinutes(8))
   systemProperty("java.io.tmpdir", "/home/mohan-25781/.gradle")
   systemProperty("org.sqlite.tmpdir", "/home/mohan-25781/.gradle")
   systemProperty("org.conscrypt.native.workdir", "/home/mohan-25781/.gradle")

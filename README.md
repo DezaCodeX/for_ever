@@ -38,22 +38,38 @@ TURN_PASS=your_turn_password
 
 ---
 
-## 3. Firebase Setup (`involuted-oxygen-g5v9p`)
+## 3. Firebase Setup (`gen-lang-client-0037676616`)
 
-1. Open [Firebase Console](https://console.firebase.google.com/) -> project **`involuted-oxygen-g5v9p`** (region **`asia-south1`**).
+1. Open [Firebase Console](https://console.firebase.google.com/) -> project **`gen-lang-client-0037676616`**.
 2. Enable **Authentication** (Email/Password + Google Sign-In), **Cloud Firestore**, **Firebase Storage**, and **Cloud Messaging**.
-3. Go to **Project Settings -> Your Apps -> Add Android App**:
-   - **Android package name**: `com.aistudio.heartsync.lvwjzd`
-   - **Debug SHA-1**: `D2:9B:C0:4D:62:4D:EF:5B:C0:4F:60:51:92:91:BD:F3:59:0A:7E:3B`
-4. Download `google-services.json` and save it to **`app/google-services.json`**.
-5. Deploy Firestore security rules:
+3. The attached Firebase Android configuration is installed at **`app/google-services.json`** for package `com.aistudio.heartsync.lvwjzd`. In **Project Settings -> Your Apps**, register the SHA-1 fingerprints for the debug and release signing certificates used to build the app, then enable Google as a sign-in provider under **Authentication -> Sign-in method**.
+4. Google sign-in uses Firebase Authentication. On sign-in, the app creates/loads the user's Firestore profile at `users/{uid}`.
+5. Confirm the Firestore database ID configured in `app/src/main/res/values/firebase_applet_config.xml` exists in this project, then deploy its rules:
    ```bash
-   firebase deploy --only firestore:rules --project involuted-oxygen-g5v9p
+   firebase deploy --only firestore:rules --project gen-lang-client-0037676616
    ```
+
+## 4. LiveKit Token Service
+
+LiveKit's API secret must stay on a trusted server; never add it to the Android `.env`, `BuildConfig`, or APK. The Firebase callable `issueLiveKitToken` only issues a short-lived token to an authenticated user who is an active member of the requested Firestore call room.
+
+1. Install the function dependencies and copy `functions/.env.example` to `functions/.env.gen-lang-client-0037676616`. Set `LIVEKIT_URL` and make `FIRESTORE_DATABASE_ID` match the app's configured Firestore database.
+2. Store the LiveKit credentials in Firebase Secret Manager (the CLI prompts for each value):
+   ```bash
+   firebase functions:secrets:set LIVEKIT_API_KEY --project gen-lang-client-0037676616
+   firebase functions:secrets:set LIVEKIT_API_SECRET --project gen-lang-client-0037676616
+   ```
+3. Deploy the callable:
+   ```bash
+   npm --prefix functions install
+   firebase deploy --only functions --project gen-lang-client-0037676616
+   ```
+
+The existing Android call screen still uses its custom WebRTC signaling protocol; it is not pointed at the LiveKit WebSocket URL. The token service prepares secure LiveKit credentials for a later call-flow migration. `TURN_URL`, `TURN_USER`, and `TURN_PASS` remain for the existing WebRTC engine and are separate from LiveKit's API key/secret.
 
 ---
 
-## 4. Audit & Test Reports
+## 5. Audit & Test Reports
 
 - `APPLICATION_FEATURE_INVENTORY.md`
 - `APPLICATION_AUDIT_REPORT.md`
